@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<title>לאן הלך הכסף</title>
+<meta name="claude:search" content="אפליקציה לניהול הוצאות. מעלים קובץ תנועות מהבנק או מכרטיס האשראי ורואים חלוקה לקטגוריות, בתי עסק וסכומים. דומה למעקב תקציב.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--ink:#132a3a;--mute:#5b6f7d;--line:#d8e1e7;--acc:#0b6e69;--in:#1d7a3a;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b24;--card:#172732;--ink:#e6eef2;--mute:#97abb8;--line:#2a3e4b;--acc:#4cc3bb;--in:#6fd08a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1b24;--card:#172732;--ink:#e6eef2;--mute:#97abb8;--line:#2a3e4b;--acc:#4cc3bb;--in:#6fd08a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Arial,sans-serif}
+main{max-width:560px;margin:auto;padding:16px}
+h1{font-size:1.1rem;margin:0 0 8px;color:var(--mute)}
+#total{font-size:2.8rem;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.btn,select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 14px;background:var(--card);color:var(--ink)}
+.btn.p{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+details{border-bottom:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;list-style:none}
+.l{display:flex;justify-content:space-between;gap:8px}
+.bar{height:6px;background:var(--acc);border-radius:3px;margin-top:4px}
+.s{background:var(--card);border-radius:8px;padding:10px;margin-top:8px}
+.s select{padding:4px 8px;font-size:.85rem;margin-top:4px}
+small{color:var(--mute)}
+#msg{color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>לאן הלך הכסף</h1>
+<div id="total">₪0</div>
+<small id="inc"></small>
+<div class="row">
+<label class="btn p">העלאת קובץ תנועות<input id="file" type="file" accept=".pdf,.xlsx,.xls,.csv,application/pdf" multiple hidden></label>
+<select id="month" aria-label="חודש"></select>
+</div>
+<p id="msg" role="status"></p>
+<div id="list"></div>
+<div class="row"><button class="btn" id="clear" hidden>מחיקת כל הנתונים</button></div>
+</main>
+<script>
+const CATS={'סופר ומזון':'שופרסל|רמי לוי|ויקטורי|יוחננוף|אושר עד|טיב טעם|מגה|am.?pm|מכולת|מינימרקט|קרפור|יינות ביתן','מסעדות וקפה':'ארומה|קפה|מקדונלד|בורגר|פיצה|וולט|wolt|תן ביס|מסעד|שווארמה|סושי','דלק ותחבורה':'פז |פז$|סונול|דלק|דור אלון|רב.?קו|רכבת|gett|yango|פנגו|סלופארק|חניון|כביש 6','בית וחשבונות':'חשמל|מים|ארנונה|עיריית|גז|שכ.?ד|ועד בית|משכנתא','תקשורת ומנויים':'פלאפון|סלקום|פרטנר|בזק|hot|yes|netflix|spotify|google|apple|גולן','בריאות':'מכבי|כללית|מאוחדת|לאומית|פארם|מרקחת','קניות':'amazon|aliexpress|temu|shein|zara|איקאה|ksp|באג|פוקס|קסטרו','ביטוח':'ביטוח|הראל|מגדל|מנורה|הפניקס','מזומן':'כספומט|משיכ','העברות וביט':'ביט|העברה|פייבוקס|paybox|צ.?ק','עמלות':'עמלה|עמלת|ריבית','חיוב אשראי':'ישראכרט|לאומי קארד|מקס איט|ויזה|כאל|אמריקן','אחר':''};
+let D={tx:[],fix:{}},ok=true;
+try{D=JSON.parse(localStorage.getItem('tx1'))||D}catch(e){ok=false}
+const save=()=>{try{localStorage.setItem('tx1',JSON.stringify(D))}catch(e){ok=false;msg.textContent='לא הצלחתי לשמור בטלפון. הנתונים יימחקו בסגירה.'}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const money=n=>'₪'+n.toLocaleString('he-IL',{maximumFractionDigits:2});
+const cat=n=>D.fix[n]||Object.keys(CATS).find(k=>CATS[k]&&new RegExp(CATS[k],'i').test(n))||'אחר';
+const num=v=>typeof v=='number'?v:parseFloat(String(v??'').replace(/[^\d.\-]/g,''))||0;
+function date(v){
+ if(v instanceof Date){const d=new Date(+v+432e5);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+ const m=String(v??'').match(/^\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+ return m?(m[3].length==2?'20'+m[3]:m[3])+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'):null}
+async function read(f){
+ const b=new Uint8Array(await f.arrayBuffer());
+ if((b[0]==80&&b[1]==75)||(b[0]==208&&b[1]==207))return XLSX.read(b,{type:'array',cellDates:true});
+ let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(e){t=new TextDecoder('windows-1255').decode(b)}
+ return XLSX.read(t,{type:'string',raw:true})}
+async function pdf(f){
+ const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise;
+ const out=[],seen={};let xo,xi,rev=false;
+ for(let p=1;p<=doc.numPages;p++){
+  const items=(await (await doc.getPage(p)).getTextContent()).items.filter(i=>i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4]+i.width/2,y:i.transform[5]})).sort((a,b)=>b.y-a.y);
+  const lines=[];
+  for(const i of items){const l=lines[lines.length-1];l&&Math.abs(l[0].y-i.y)<4?l.push(i):lines.push([i])}
+  for(const l of lines){
+   const o=l.find(i=>/חובה|הבוח/.test(i.s)),n=l.find(i=>/זכות|תוכז/.test(i.s));
+   if(o&&n){xo=o.x;xi=n.x;rev=/הבוח/.test(o.s);continue}
+   const dm=l.map(i=>i.s).join(' ').match(/\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}/);
+   if(!dm||xo==null)continue;
+   let a=0;
+   for(const i of l){
+    if(!/^[₪\s-]*[\d,]+\.\d{2}[₪\s-]*$/.test(i.s))continue;
+    const dO=Math.abs(i.x-xo),dI=Math.abs(i.x-xi),v=Math.abs(num(i.s.replace(/-/g,'')));
+    if(Math.min(dO,dI)<Math.abs(xo-xi)*.6)a=dO<dI?-v:v}
+   const name=l.filter(i=>/[א-תA-Za-z]/.test(i.s)).sort((a,b)=>b.x-a.x).map(i=>rev?[...i.s].reverse().join(''):i.s).join(' ');
+   const d=date(dm[0]);
+   if(!a||!name||!d)continue;
+   const k=[d,name,a].join('|');seen[k]=(seen[k]||0)+1;
+   out.push({k:k+'|'+seen[k],d,name,a,card:false,det:''})}}
+ return out}
+function parse(wb){
+ const out=[],seen={};
+ for(const s of wb.SheetNames){
+  let c;
+  for(const r of XLSX.utils.sheet_to_json(wb.Sheets[s],{header:1,defval:''})){
+   const h=r.map(x=>String(x).trim()),find=re=>h.findIndex(x=>re.test(x));
+   const n={d:find(/תאריך/),n:find(/^הפעולה|תיאור|בית.?ה?עסק|^פעולה/),out:find(/חובה/),in:find(/זכות/),sum:find(/סכום.?חיוב/),ref:find(/אסמכתא/),det:find(/^פרטים/)};
+   if(n.sum<0)n.sum=find(/^סכום/);
+   if(n.d>=0&&n.n>=0&&(n.out>=0||n.sum>=0)){c=n;continue}
+   if(!c)continue;
+   const d=date(r[c.d]),name=String(r[c.n]).trim();
+   const a=c.out>=0?num(r[c.in])-num(r[c.out]):-num(r[c.sum]);
+   if(!d||!name||!a)continue;
+   const k=[d,name,a,r[c.ref]??''].join('|');seen[k]=(seen[k]||0)+1;
+   out.push({k:k+'|'+seen[k],d,name,a,card:c.out<0,det:c.det>=0?String(r[c.det]):''})}}
+ return out}
+file.onchange=async()=>{
+ let add=0,bad=[];
+ for(const f of file.files){try{
+   const rows=/\.pdf$/i.test(f.name)||f.type=='application/pdf'?await pdf(f):parse(await read(f));if(!rows.length){bad.push(f.name);continue}
+   const have=new Set(D.tx.map(t=>t.k));
+   rows.forEach(t=>{if(!have.has(t.k)){D.tx.push(t);add++}})
+  }catch(e){bad.push(f.name)}}
+ file.value='';msg.textContent='נוספו '+add+' תנועות.'+(bad.length?' לא זוהו תנועות בקובץ: '+bad.join(', '):'');
+ save();draw(true)};
+function draw(reset){
+ const ms=[...new Set(D.tx.map(t=>t.d.slice(0,7)))].sort().reverse(),cur=reset?ms[0]:month.value;
+ month.innerHTML=ms.map(m=>`<option value="${m}">${m.slice(5)}/${m.slice(0,4)}</option>`).join('');
+ month.hidden=!ms.length;if(cur)month.value=cur;
+ const rows=D.tx.filter(t=>t.d.startsWith(month.value));
+ const hasCard=rows.some(t=>t.card),G={};let sum=0,inc=0;
+ for(const t of rows){
+  if(t.a>0&&!t.card){inc+=t.a;continue}
+  const c=cat(t.name);if(hasCard&&c=='חיוב אשראי'&&!t.card)continue;
+  const v=-t.a;sum+=v;
+  const g=G[c]??={sum:0,shops:{}};g.sum+=v;
+  const s=g.shops[t.name]??={sum:0,tx:[]};s.sum+=v;s.tx.push(t)}
+ total.textContent=money(sum);
+ inc_.textContent=rows.length?'הוצאות בחודש. הכנסות: '+money(inc):'';
+ const max=Math.max(1,...Object.values(G).map(g=>g.sum));
+ list.innerHTML=Object.entries(G).sort((a,b)=>b[1].sum-a[1].sum).map(([c,g])=>`<details><summary><div class="l"><b>${c}</b><b>${money(g.sum)}</b></div><div class="bar" style="width:${Math.max(2,g.sum/max*100)}%"></div></summary>${Object.entries(g.shops).sort((a,b)=>b[1].sum-a[1].sum).map(([n,s])=>`<div class="s"><div class="l"><span>${esc(n)}</span><b>${money(s.sum)}</b></div>${s.tx.map(t=>`<div class="l"><small>${t.d.split('-').reverse().join('/')} ${esc(t.det)}</small><small>${money(-t.a)}</small></div>`).join('')}<select data-n="${esc(n)}" aria-label="שינוי קטגוריה">${Object.keys(CATS).map(k=>`<option${k==c?' selected':''}>${k}</option>`).join('')}</select></div>`).join('')}</details>`).join('')||'<p>עוד אין תנועות. באתר או באפליקציה של הבנק מייצאים את התנועות לאקסל, ואז מעלים כאן.</p>';
+ document.getElementById('clear').hidden=!D.tx.length}
+const inc_=document.getElementById('inc');
+list.onchange=e=>{D.fix[e.target.dataset.n]=e.target.value;save();draw()};
+month.onchange=()=>draw();
+const cl=document.getElementById('clear');
+cl.onclick=()=>{if(cl.dataset.sure){D={tx:[],fix:{}};save();draw(true);delete cl.dataset.sure;cl.textContent='מחיקת כל הנתונים'}else{cl.dataset.sure=1;cl.textContent='לחיצה נוספת תמחק הכול'}};
+draw(true);
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
